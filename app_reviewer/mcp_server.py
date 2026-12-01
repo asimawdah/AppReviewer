@@ -33,6 +33,32 @@ def audit(path: str = ".", platform: str = "all") -> str:
 
 
 @mcp.tool()
+def validate_release(path: str = ".", platform: str = "all") -> str:
+    """Return a release-readiness verdict from implemented checks plus mandatory manual review gates."""
+    if platform not in {"all", "android", "ios"}:
+        raise ValueError("platform must be all, android, or ios")
+    root = Path(path).expanduser()
+    if not root.is_dir():
+        raise ValueError(f"Project directory does not exist: {root}")
+    report = audit_project(root, platform)
+    errors = report["summary"]["error"]
+    warnings = report["summary"]["warning"]
+    report["release_verdict"] = (
+        "blocked_by_detected_errors" if errors
+        else "no_detected_static_errors_manual_review_required"
+    )
+    report["manual_review_gates"] = [
+        "Verify the live store policies and the app category / regional exceptions.",
+        "Confirm privacy disclosures and store Data safety / App Privacy answers match actual app and SDK behavior.",
+        "Test account creation, sign-in, account deletion, subscriptions, purchases, ads, and user-generated content flows where present.",
+        "Build and test signed release artifacts on supported physical devices.",
+        "Complete store listing metadata, screenshots, privacy policy URL, reviewer notes, and demo access where applicable."
+    ]
+    report["counts"] = {"errors": errors, "warnings": warnings}
+    return to_json(report)
+
+
+@mcp.tool()
 def get_rule_catalog(platform: str = "all") -> str:
     """Return the bundled policy rule snapshots with official source URLs and verification dates."""
     if platform not in {"all", "android", "ios"}:
