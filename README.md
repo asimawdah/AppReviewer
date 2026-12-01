@@ -11,7 +11,7 @@ Agent-first toolkit to audit, fix, and validate mobile apps before Apple App Sto
 - Initial Android manifest and iOS privacy checks.
 - Machine-readable JSON findings.
 - Standard-library unit tests.
-- Optional MCP server for agent tool calls.
+- Optional MCP server for agent tool calls (`detect`, `audit`, `get_rule_catalog`, `fix_android_exported`).
 - Versioned Apple and Google rule packs with official source URLs.
 - Explicit dry-run-first Android manifest fix operation.
 
