@@ -52,10 +52,6 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(result["summary"]["finding_count"], 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ExpandedAuditTests(unittest.TestCase):
     def test_flags_low_android_target_sdk(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,3 +80,8 @@ class ExpandedAuditTests(unittest.TestCase):
             privacy.write_text("not a plist")
             from app_reviewer.core import audit_ios
             self.assertIn("IOS_PRIVACY_MANIFEST_INVALID", {f.id for f in audit_ios(root)})
+
+
+if __name__ == "__main__":
+    unittest.main()
+
