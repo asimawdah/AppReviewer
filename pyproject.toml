@@ -20,3 +20,6 @@ app-reviewer-mcp = "app_reviewer.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["app_reviewer*"]
+
+[tool.setuptools.package-data]
+app_reviewer = ["rules/*.json"]
