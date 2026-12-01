@@ -1,6 +1,7 @@
 """Optional MCP server exposing AppReviewer to compatible coding agents."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -29,6 +30,21 @@ def audit(path: str = ".", platform: str = "all") -> str:
     if not root.is_dir():
         raise ValueError(f"Project directory does not exist: {root}")
     return to_json(audit_project(root, platform))
+
+
+@mcp.tool()
+def get_rule_catalog(platform: str = "all") -> str:
+    """Return the bundled policy rule snapshots with official source URLs and verification dates."""
+    if platform not in {"all", "android", "ios"}:
+        raise ValueError("platform must be all, android, or ios")
+    rules_dir = Path(__file__).resolve().parent / "rules"
+    catalog = []
+    for filename in ("apple-app-store.json", "google-play.json"):
+        with (rules_dir / filename).open("r", encoding="utf-8") as stream:
+            pack = json.load(stream)
+        if platform == "all" or (platform == "ios" and pack["rule_pack"] == "apple-app-store") or (platform == "android" and pack["rule_pack"] == "google-play"):
+            catalog.append(pack)
+    return to_json({"rule_packs": catalog, "notice": "Snapshots are not a live feed. Recheck official sources before release."})
 
 
 @mcp.tool()
