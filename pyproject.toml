@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "appreviewer"
+version = "0.1.0"
+description = "Agent-first app store readiness auditing toolkit"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.scripts]
+app-reviewer = "app_reviewer.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["app_reviewer*"]

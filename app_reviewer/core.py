@@ -1,0 +1,157 @@
+"""Project detection and conservative static compliance checks."""
+from __future__ import annotations
+
+import json
+import plistlib
+import re
+import xml.etree.ElementTree as ET
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+
+
+@dataclass
+class Finding:
+    id: str
+    platform: str
+    severity: str
+    title: str
+    message: str
+    evidence: str
+    recommendation: str
+    confidence: str = "high"
+    autofixable: bool = False
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def detect_project(root: Path) -> dict:
+    root = root.resolve()
+    package_json = root / "package.json"
+    package_text = package_json.read_text(encoding="utf-8", errors="ignore") if package_json.is_file() else ""
+    flutter = (root / "pubspec.yaml").is_file()
+    react_native = "react-native" in package_text
+    android = (root / "android").is_dir() or (root / "app/src/main/AndroidManifest.xml").is_file()
+    ios = (root / "ios").is_dir() or (root / "Runner.xcodeproj").is_dir()
+    frameworks = []
+    if flutter:
+        frameworks.append("flutter")
+    if react_native:
+        frameworks.append("react-native")
+    if android and not frameworks:
+        frameworks.append("native-android")
+    if ios and not frameworks:
+        frameworks.append("native-ios")
+    platforms = (["android"] if android else []) + (["ios"] if ios else [])
+    return {"root": str(root), "frameworks": frameworks, "platforms": platforms}
+
+
+def audit_android(root: Path) -> list[Finding]:
+    findings = []
+    paths = [root / "android/app/src/main/AndroidManifest.xml", root / "app/src/main/AndroidManifest.xml"]
+    for manifest in (p for p in paths if p.is_file()):
+        try:
+            app = ET.parse(manifest).getroot().find("application")
+        except (ET.ParseError, OSError) as exc:
+            findings.append(Finding("ANDROID_MANIFEST_INVALID", "android", "error",
+                "Android manifest cannot be parsed", str(exc), str(manifest),
+                "Fix the XML syntax before building the Android app."))
+            continue
+        if app is None:
+            continue
+        for component in list(app):
+            if component.tag not in {"activity", "activity-alias", "service", "receiver"}:
+                continue
+            if component.find("intent-filter") is not None and component.get(ANDROID_NS + "exported") is None:
+                name = component.get(ANDROID_NS + "name", "<unnamed>")
+                findings.append(Finding("ANDROID_EXPORTED_MISSING", "android", "error",
+                    "Component with intent-filter is missing android:exported",
+                    f"{component.tag} {name} has an intent-filter but no explicit exported value.",
+                    f"{manifest}: {component.tag} {name}",
+                    "Set android:exported explicitly. Use true only for components intended to be launched by other apps; otherwise use false. Confirm the intended entry points before editing."))
+        if app.get(ANDROID_NS + "usesCleartextTraffic", "").lower() == "true":
+            findings.append(Finding("ANDROID_CLEARTEXT_TRAFFIC", "android", "warning",
+                "Cleartext network traffic is enabled",
+                "The manifest explicitly permits HTTP traffic for the application.",
+                f"{manifest}: android:usesCleartextTraffic=true",
+                "Prefer HTTPS. If HTTP is required, scope exceptions to specific hosts with a network security configuration."))
+    return findings
+
+
+IOS_PERMISSION_MARKERS = {
+    "NSCameraUsageDescription": (r"AVCaptureDevice|UIImagePickerController", "camera"),
+    "NSMicrophoneUsageDescription": (r"AVAudioRecorder|AVAudioSession", "microphone"),
+    "NSLocationWhenInUseUsageDescription": (r"CLLocationManager|requestWhenInUseAuthorization", "location"),
+    "NSPhotoLibraryUsageDescription": (r"PHPhotoLibrary|PHPickerViewController", "photo library"),
+    "NSContactsUsageDescription": (r"CNContactStore", "contacts"),
+}
+
+
+def _read_plist(path: Path) -> dict:
+    try:
+        with path.open("rb") as stream:
+            value = plistlib.load(stream)
+        return value if isinstance(value, dict) else {}
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return {}
+
+
+def audit_ios(root: Path) -> list[Finding]:
+    findings = []
+    ios_root = root / "ios" if (root / "ios").is_dir() else root
+    plist_paths = list(ios_root.glob("**/Info.plist"))
+    source_files = []
+    for folder in (root / "ios", root / "lib", root / "src"):
+        if folder.exists():
+            source_files.extend(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in {".swift", ".m", ".mm", ".h", ".dart"})
+    source = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in source_files[:500])
+    for key, (pattern, capability) in IOS_PERMISSION_MARKERS.items():
+        if re.search(pattern, source) and not any(key in _read_plist(path) for path in plist_paths):
+            findings.append(Finding(f"IOS_{key.upper()}", "ios", "warning",
+                f"Review {capability} usage description",
+                f"Source contains a {capability}-related API marker, but no scanned Info.plist declares {key}. This heuristic may not reflect runtime permission use.",
+                f"Matched source pattern: {pattern}",
+                f"Verify whether the app requests {capability} access. If it does, add a clear {key} value to the correct target Info.plist; otherwise confirm the code path is unused.",
+                confidence="medium"))
+    privacy_manifests = list(ios_root.glob("**/PrivacyInfo.xcprivacy"))
+    markers = {"UserDefaults": r"UserDefaults\s*\.", "file timestamp": r"contentModificationDateKey|creationDateKey"}
+    for label, pattern in markers.items():
+        if re.search(pattern, source) and not privacy_manifests:
+            findings.append(Finding("IOS_PRIVACY_MANIFEST_REVIEW", "ios", "warning",
+                "Review required-reason API privacy manifest",
+                f"Source contains a possible {label} API usage and no PrivacyInfo.xcprivacy was found. This is not proof that a manifest is required.",
+                f"Matched source pattern: {pattern}",
+                "Check Apple's current required-reason API list and included SDKs. If applicable, add an accurate PrivacyInfo.xcprivacy with approved reasons.",
+                confidence="low"))
+            break
+    return findings
+
+
+def audit_project(root: Path, platform: str = "all") -> dict:
+    root = root.resolve()
+    detected = detect_project(root)
+    selected = set(detected["platforms"] if platform == "all" else [platform])
+    findings = []
+    if "android" in selected:
+        findings.extend(audit_android(root))
+    if "ios" in selected:
+        findings.extend(audit_ios(root))
+    severity_order = {"error": 0, "warning": 1, "info": 2}
+    findings.sort(key=lambda f: (severity_order.get(f.severity, 3), f.id))
+    counts = {level: sum(f.severity == level for f in findings) for level in ("error", "warning", "info")}
+    return {
+        "tool": "AppReviewer", "version": "0.1.0", "project": detected,
+        "summary": {"finding_count": len(findings), **counts, "status": "needs_review" if findings else "no_static_findings"},
+        "findings": [f.to_dict() for f in findings],
+        "limitations": [
+            "Static checks are incomplete and may produce false positives or false negatives.",
+            "No automated result guarantees App Store or Google Play approval.",
+            "Store declarations, metadata, runtime behavior, account deletion, and reviewer access may require manual verification."
+        ]
+    }
+
+
+def to_json(value: dict) -> str:
+    return json.dumps(value, indent=2, ensure_ascii=False)
