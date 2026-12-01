@@ -54,3 +54,33 @@ class OutputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExpandedAuditTests(unittest.TestCase):
+    def test_flags_low_android_target_sdk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gradle = root / "android/app/build.gradle"
+            gradle.parent.mkdir(parents=True)
+            gradle.write_text("android { defaultConfig { targetSdk 35 } }")
+            from app_reviewer.core import audit_android
+            findings = audit_android(root)
+            self.assertIn("GP_TARGET_API_36_2026", {f.id for f in findings})
+
+    def test_flags_debuggable_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / "android/app/src/main/AndroidManifest.xml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:debuggable="true"/></manifest>')
+            from app_reviewer.core import audit_android
+            self.assertIn("ANDROID_DEBUGGABLE_RELEASE", {f.id for f in audit_android(root)})
+
+    def test_invalid_privacy_manifest_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            privacy = root / "ios/Runner/PrivacyInfo.xcprivacy"
+            privacy.parent.mkdir(parents=True)
+            privacy.write_text("not a plist")
+            from app_reviewer.core import audit_ios
+            self.assertIn("IOS_PRIVACY_MANIFEST_INVALID", {f.id for f in audit_ios(root)})
