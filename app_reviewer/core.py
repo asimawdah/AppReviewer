@@ -48,8 +48,44 @@ def detect_project(root: Path) -> dict:
     return {"root": str(root), "frameworks": frameworks, "platforms": platforms}
 
 
-def audit_android(root: Path) -> list[Finding]:
+def _android_target_sdk(root: Path) -> list[Finding]:
     findings = []
+    gradle_files = [root / "android/app/build.gradle", root / "android/app/build.gradle.kts",
+                    root / "app/build.gradle", root / "app/build.gradle.kts"]
+    found = False
+    for gradle in (p for p in gradle_files if p.is_file()):
+        text = gradle.read_text(encoding="utf-8", errors="ignore")
+        match = re.search(r"\\btargetSdk(?:Version)?\\s*(?:=\\s*)?(?:\\(?\\s*)(\\d+)", text)
+        if match:
+            found = True
+            value = int(match.group(1))
+            if value < 36:
+                findings.append(Finding("GP_TARGET_API_36_2026", "android", "error",
+                    "Target API is below Google Play's current standard-app submission threshold",
+                    f"Detected targetSdk {value}; standard mobile app submissions from 2026-08-31 require API 36 or higher.",
+                    f"{gradle}: targetSdk {value}",
+                    "Review the Android 16/API 36 behavior changes and update targetSdk only after migration and device testing. TV, Wear OS, Automotive and XR have separate thresholds.",
+                    confidence="high"))
+        elif "targetSdk" in text or "targetSdkVersion" in text:
+            findings.append(Finding("ANDROID_TARGET_SDK_UNRESOLVED", "android", "warning",
+                "Target SDK is configured indirectly",
+                "A targetSdk setting exists but could not be resolved as a numeric literal.",
+                str(gradle),
+                "Resolve the Gradle variable or convention plugin and verify the effective target SDK from the release variant.",
+                confidence="medium"))
+    if not found and not any(f.id == "ANDROID_TARGET_SDK_UNRESOLVED" for f in findings):
+        if any(p.is_file() for p in gradle_files):
+            findings.append(Finding("ANDROID_TARGET_SDK_NOT_DETECTED", "android", "warning",
+                "Target SDK could not be determined",
+                "No numeric targetSdk value was found in the common app Gradle files.",
+                ", ".join(str(p) for p in gradle_files if p.is_file()),
+                "Inspect Gradle convention plugins, version catalogs, and release variant configuration; verify the effective target API level.",
+                confidence="low"))
+    return findings
+
+
+def audit_android(root: Path) -> list[Finding]:
+    findings = _android_target_sdk(root)
     paths = [root / "android/app/src/main/AndroidManifest.xml", root / "app/src/main/AndroidManifest.xml"]
     for manifest in (p for p in paths if p.is_file()):
         try:
@@ -71,6 +107,12 @@ def audit_android(root: Path) -> list[Finding]:
                     f"{component.tag} {name} has an intent-filter but no explicit exported value.",
                     f"{manifest}: {component.tag} {name}",
                     "Set android:exported explicitly. Use true only for components intended to be launched by other apps; otherwise use false. Confirm the intended entry points before editing."))
+        if app.get(ANDROID_NS + "debuggable", "").lower() == "true":
+            findings.append(Finding("ANDROID_DEBUGGABLE_RELEASE", "android", "error",
+                "Application explicitly enables debugging",
+                "The manifest sets android:debuggable=true.",
+                f"{manifest}: android:debuggable=true",
+                "Remove the explicit debuggable flag from release configuration and verify the merged release manifest."))
         if app.get(ANDROID_NS + "usesCleartextTraffic", "").lower() == "true":
             findings.append(Finding("ANDROID_CLEARTEXT_TRAFFIC", "android", "warning",
                 "Cleartext network traffic is enabled",
