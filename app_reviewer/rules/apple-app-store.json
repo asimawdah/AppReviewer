@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "rule_pack": "apple-app-store",
+  "last_reviewed": "2026-12-01",
+  "rules": [
+    {
+      "id": "APPLE_REQUIRED_REASON_API_MANIFEST",
+      "platform": "ios",
+      "severity": "error",
+      "requirement_type": "store_policy",
+      "summary": "Apps using required-reason APIs must declare accurate approved reasons in PrivacyInfo.xcprivacy.",
+      "source_url": "https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api",
+      "verified_date": "2026-12-01"
+    },
+    {
+      "id": "APPLE_PRIVACY_MANIFEST_VALIDITY",
+      "platform": "ios",
+      "severity": "error",
+      "requirement_type": "submission_validation",
+      "summary": "Privacy manifests must use valid expected keys and values; invalid manifests can be rejected by App Store Connect.",
+      "source_url": "https://developer.apple.com/documentation/bundleresources/adding-a-privacy-manifest-to-your-app-or-third-party-sdk",
+      "verified_date": "2026-12-01"
+    },
+    {
+      "id": "APPLE_APP_REVIEW_COMPLETENESS",
+      "platform": "ios",
+      "severity": "warning",
+      "requirement_type": "review_readiness",
+      "summary": "Submissions should include complete, accurate metadata, functional app behavior, reviewer access, and demo credentials where needed.",
+      "source_url": "https://developer.apple.com/app-store/review/guidelines/",
+      "verified_date": "2026-12-01"
+    }
+  ]
+}
