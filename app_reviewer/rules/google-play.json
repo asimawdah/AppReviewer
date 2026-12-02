@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "rule_pack": "google-play",
+  "last_reviewed": "2026-12-01",
+  "rules": [
+    {
+      "id": "GP_TARGET_API_36_2026",
+      "platform": "android",
+      "severity": "error",
+      "requirement_type": "store_policy",
+      "summary": "For standard mobile apps, new apps and app updates submitted from 2026-08-31 must target Android 16 (API 36) or higher.",
+      "effective_date": "2026-08-31",
+      "exceptions": "Wear OS, Android TV, Android Automotive OS, Android XR and other categories have separate thresholds or exceptions; do not apply this rule to them without checking the official policy.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/11926878?hl=en",
+      "verified_date": "2026-12-01"
+    }
+  ]
+}

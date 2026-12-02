@@ -48,8 +48,44 @@ def detect_project(root: Path) -> dict:
     return {"root": str(root), "frameworks": frameworks, "platforms": platforms}
 
 
-def audit_android(root: Path) -> list[Finding]:
+def _android_target_sdk(root: Path) -> list[Finding]:
     findings = []
+    gradle_files = [root / "android/app/build.gradle", root / "android/app/build.gradle.kts",
+                    root / "app/build.gradle", root / "app/build.gradle.kts"]
+    found = False
+    for gradle in (p for p in gradle_files if p.is_file()):
+        text = gradle.read_text(encoding="utf-8", errors="ignore")
+        match = re.search(r"\btargetSdk(?:Version)?\s*(?:=\s*)?(?:\(?\s*)(\d+)", text)
+        if match:
+            found = True
+            value = int(match.group(1))
+            if value < 36:
+                findings.append(Finding("GP_TARGET_API_36_2026", "android", "error",
+                    "Target API is below Google Play's current standard-app submission threshold",
+                    f"Detected targetSdk {value}; standard mobile app submissions from 2026-08-31 require API 36 or higher.",
+                    f"{gradle}: targetSdk {value}",
+                    "Review the Android 16/API 36 behavior changes and update targetSdk only after migration and device testing. TV, Wear OS, Automotive and XR have separate thresholds.",
+                    confidence="high"))
+        elif "targetSdk" in text or "targetSdkVersion" in text:
+            findings.append(Finding("ANDROID_TARGET_SDK_UNRESOLVED", "android", "warning",
+                "Target SDK is configured indirectly",
+                "A targetSdk setting exists but could not be resolved as a numeric literal.",
+                str(gradle),
+                "Resolve the Gradle variable or convention plugin and verify the effective target SDK from the release variant.",
+                confidence="medium"))
+    if not found and not any(f.id == "ANDROID_TARGET_SDK_UNRESOLVED" for f in findings):
+        if any(p.is_file() for p in gradle_files):
+            findings.append(Finding("ANDROID_TARGET_SDK_NOT_DETECTED", "android", "warning",
+                "Target SDK could not be determined",
+                "No numeric targetSdk value was found in the common app Gradle files.",
+                ", ".join(str(p) for p in gradle_files if p.is_file()),
+                "Inspect Gradle convention plugins, version catalogs, and release variant configuration; verify the effective target API level.",
+                confidence="low"))
+    return findings
+
+
+def audit_android(root: Path) -> list[Finding]:
+    findings = _android_target_sdk(root)
     paths = [root / "android/app/src/main/AndroidManifest.xml", root / "app/src/main/AndroidManifest.xml"]
     for manifest in (p for p in paths if p.is_file()):
         try:
@@ -71,6 +107,12 @@ def audit_android(root: Path) -> list[Finding]:
                     f"{component.tag} {name} has an intent-filter but no explicit exported value.",
                     f"{manifest}: {component.tag} {name}",
                     "Set android:exported explicitly. Use true only for components intended to be launched by other apps; otherwise use false. Confirm the intended entry points before editing."))
+        if app.get(ANDROID_NS + "debuggable", "").lower() == "true":
+            findings.append(Finding("ANDROID_DEBUGGABLE_RELEASE", "android", "error",
+                "Application explicitly enables debugging",
+                "The manifest sets android:debuggable=true.",
+                f"{manifest}: android:debuggable=true",
+                "Remove the explicit debuggable flag from release configuration and verify the merged release manifest."))
         if app.get(ANDROID_NS + "usesCleartextTraffic", "").lower() == "true":
             findings.append(Finding("ANDROID_CLEARTEXT_TRAFFIC", "android", "warning",
                 "Cleartext network traffic is enabled",
@@ -116,6 +158,29 @@ def audit_ios(root: Path) -> list[Finding]:
                 f"Verify whether the app requests {capability} access. If it does, add a clear {key} value to the correct target Info.plist; otherwise confirm the code path is unused.",
                 confidence="medium"))
     privacy_manifests = list(ios_root.glob("**/PrivacyInfo.xcprivacy"))
+    for privacy_path in privacy_manifests:
+        try:
+            with privacy_path.open("rb") as stream:
+                manifest_data = plistlib.load(stream)
+            if not isinstance(manifest_data, dict):
+                raise ValueError("Top-level privacy manifest must be a dictionary")
+            accessed = manifest_data.get("NSPrivacyAccessedAPITypes", [])
+            collected = manifest_data.get("NSPrivacyCollectedDataTypes", [])
+            if not isinstance(accessed, list) or not isinstance(collected, list):
+                raise ValueError("Privacy manifest API and collected-data declarations must be arrays")
+            for entry in accessed:
+                if (not isinstance(entry, dict)
+                        or not isinstance(entry.get("NSPrivacyAccessedAPIType"), str)
+                        or not isinstance(entry.get("NSPrivacyAccessedAPITypeReasons"), list)):
+                    raise ValueError("Invalid NSPrivacyAccessedAPITypes entry structure")
+            for entry in collected:
+                if (not isinstance(entry, dict)
+                        or not isinstance(entry.get("NSPrivacyCollectedDataType"), str)):
+                    raise ValueError("Invalid NSPrivacyCollectedDataTypes entry structure")
+        except (OSError, plistlib.InvalidFileException, ValueError, TypeError) as exc:
+            findings.append(Finding("IOS_PRIVACY_MANIFEST_INVALID", "ios", "error",
+                "Privacy manifest is invalid or malformed", str(exc), str(privacy_path),
+                "Correct the plist structure and validate every key and enum against Apple's current privacy manifest schema."))
     markers = {"UserDefaults": r"UserDefaults\s*\.", "file timestamp": r"contentModificationDateKey|creationDateKey"}
     for label, pattern in markers.items():
         if re.search(pattern, source) and not privacy_manifests:
